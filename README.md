@@ -49,6 +49,16 @@ python main.py
 
 Перед проверкой откройте `Настройки -> Параметры проверки...` и укажите URL сервера проверки. Именно на этот адрес будут отправляться HTTP-запросы с заголовком `Authorization: Bearer ...`. Там же задается количество потоков. Настройки сохраняются в `openai_keys.sqlite3`. По умолчанию указан локальный учебный endpoint `http://localhost:8000/v1/models`.
 
+## Документация
+
+Подробная документация находится в каталоге [`docs/`](docs/README.md).
+
+## Тесты
+
+```powershell
+python -m unittest discover -s tests
+```
+
 ## Структура проекта
 
 ```text
@@ -56,6 +66,8 @@ OpenAiKeyChecker/
 |-- main.py
 |-- requirements.txt
 |-- README.md
+|-- docs/
+|-- tests/
 |-- openai_keys.sqlite3
 `-- openai_key_checker/
     |-- app.py

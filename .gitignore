@@ -1,0 +1,9 @@
+.venv/
+__pycache__/
+*.pyc
+*.sqlite3
+*.db
+.env
+.idea/
+.vscode/
+openai_keys.sqlite3

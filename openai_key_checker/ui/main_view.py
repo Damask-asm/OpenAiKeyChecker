@@ -31,6 +31,17 @@ class MainView:
             command=self.callbacks["open_settings"],
         )
         menu.add_cascade(label="Настройки", menu=settings_menu)
+
+        help_menu = tk.Menu(menu, tearoff=False)
+        help_menu.add_command(
+            label="Проверить обновления...",
+            command=self.callbacks["check_updates"],
+        )
+        help_menu.add_command(
+            label="О программе...",
+            command=self.callbacks["show_about"],
+        )
+        menu.add_cascade(label="Справка", menu=help_menu)
         self.root.config(menu=menu)
 
     def _build(self) -> None:

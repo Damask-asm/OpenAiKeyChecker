@@ -1,19 +1,23 @@
+import threading
 import tkinter as tk
+import webbrowser
 from tkinter import messagebox, simpledialog
 
 import pyperclip
 
-from .config import APP_MIN_SIZE, APP_TITLE, DB_PATH, DEFAULT_API_URL, DISCLAIMER_TEXT
+from .config import APP_ICON_PATH, APP_MIN_SIZE, APP_TITLE, DB_PATH, DEFAULT_API_URL, DISCLAIMER_TEXT
 from .crypto import make_fernet
 from .models import KeyRecord
 from .openai_client import OpenAIKeyClient
 from .scanner import KeyScanner
 from .storage import KeyStorage
-from .ui.dialogs import confirm_database_file_delete, show_invalid_password_dialog
+from .ui.dialogs import confirm_database_file_delete, show_about_dialog, show_invalid_password_dialog
 from .ui.generator_window import KeyGeneratorWindow
 from .ui.main_view import MainView
 from .ui.settings_dialog import SettingsDialog
 from .ui.theme import apply_theme
+from .update_checker import UpdateInfo, check_for_updates
+from .version import APP_VERSION
 
 
 KEY_PREFIXES = ("sk-", "sess-", "sk-proj-")
@@ -25,6 +29,7 @@ class KeyCheckerApp:
         self.root.title(APP_TITLE)
         self.root.geometry(f"{APP_MIN_SIZE[0]}x{APP_MIN_SIZE[1]}")
         self.root.minsize(*APP_MIN_SIZE)
+        self._set_window_icon()
 
         self.storage = self._open_storage()
         self.scanner = KeyScanner(
@@ -45,6 +50,7 @@ class KeyCheckerApp:
         self.view = MainView(self.root, self.colors, self._view_callbacks())
         self.refresh()
         self.root.protocol("WM_DELETE_WINDOW", self.close)
+        self.root.after(1500, self.check_updates_on_startup)
 
     def _view_callbacks(self) -> dict:
         return {
@@ -52,6 +58,8 @@ class KeyCheckerApp:
             "scan_pasted": self.scan_pasted,
             "open_settings": self.open_settings,
             "open_generator": self.open_generator,
+            "check_updates": self.check_updates_manually,
+            "show_about": self.show_about,
             "scan_all": self.scan_all,
             "stop_scan": self.stop_scan,
             "delete_selected": self.delete_selected,
@@ -88,6 +96,13 @@ class KeyCheckerApp:
                     return KeyStorage(DB_PATH, make_fernet(password))
                 continue
             raise SystemExit("Master password validation cancelled")
+
+    def _set_window_icon(self) -> None:
+        if APP_ICON_PATH.exists():
+            try:
+                self.root.iconbitmap(str(APP_ICON_PATH))
+            except tk.TclError:
+                pass
 
     def _load_workers_count(self) -> int:
         raw_value = self.storage.get_setting("workers_count", "4")
@@ -149,6 +164,43 @@ class KeyCheckerApp:
             }
         )
         self.view.set_status("Настройки проверки сохранены")
+
+    def show_about(self) -> None:
+        show_about_dialog(self.root)
+
+    def check_updates_on_startup(self) -> None:
+        self._check_updates(show_no_update=False)
+
+    def check_updates_manually(self) -> None:
+        self._check_updates(show_no_update=True)
+
+    def _check_updates(self, show_no_update: bool) -> None:
+        self.view.set_status("Проверяю обновления...")
+        threading.Thread(
+            target=self._check_updates_worker,
+            args=(show_no_update,),
+            daemon=True,
+        ).start()
+
+    def _check_updates_worker(self, show_no_update: bool) -> None:
+        info = check_for_updates(APP_VERSION)
+        self.root.after(0, self._handle_update_result, info, show_no_update)
+
+    def _handle_update_result(self, info: UpdateInfo, show_no_update: bool) -> None:
+        self.view.set_status(info.message)
+        if info.available:
+            target_url = info.asset_url or info.release_url
+            if messagebox.askyesno(
+                "Доступно обновление",
+                (
+                    f"Доступна новая версия {info.latest_version}.\n"
+                    f"Текущая версия: {info.current_version}.\n\n"
+                    "Открыть страницу скачивания?"
+                ),
+            ):
+                webbrowser.open(target_url)
+        elif show_no_update:
+            messagebox.showinfo("Проверка обновлений", info.message)
 
     def open_generator(self) -> None:
         if self.generator_window and self.generator_window.window.winfo_exists():

@@ -59,6 +59,17 @@ python main.py
 python -m unittest discover -s tests
 ```
 
+## Релизы
+
+Релизная Windows-сборка создается автоматически при push тега вида `v*`:
+
+```powershell
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+GitHub Actions собирает `main.py` через PyInstaller в один оконный EXE, упаковывает его в ZIP и загружает asset в GitHub Release. Приложение проверяет новые версии через GitHub Releases при запуске и через меню `Справка -> Проверить обновления...`.
+
 ## Структура проекта
 
 ```text
@@ -66,6 +77,7 @@ OpenAiKeyChecker/
 |-- main.py
 |-- requirements.txt
 |-- README.md
+|-- assets/
 |-- docs/
 |-- tests/
 |-- openai_keys.sqlite3
@@ -78,6 +90,8 @@ OpenAiKeyChecker/
     |-- openai_client.py
     |-- scanner.py
     |-- storage.py
+    |-- update_checker.py
+    |-- version.py
     `-- ui/
         |-- dialogs.py
         |-- generator_window.py
@@ -95,6 +109,8 @@ OpenAiKeyChecker/
 - `openai_key_checker/scanner.py` - фоновая многопоточная очередь проверок.
 - `openai_key_checker/crypto.py` - Fernet-ключ, маскирование и хэш ключа.
 - `openai_key_checker/key_generator.py` - генерация тестовых строк старого и нового формата.
+- `openai_key_checker/update_checker.py` - проверка новых версий через GitHub Releases.
+- `openai_key_checker/version.py` - версия приложения, в релизной сборке заполняется тегом.
 - `openai_key_checker/models.py` - dataclass-модели записей и результатов.
 - `openai_key_checker/config.py` - пути, заголовок приложения, дисклеймер и URL API по умолчанию.
 - `openai_key_checker/ui/main_view.py` - построение основного окна Tkinter.

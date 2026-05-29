@@ -7,3 +7,6 @@ __pycache__/
 .idea/
 .vscode/
 openai_keys.sqlite3
+build/
+dist/
+*.spec

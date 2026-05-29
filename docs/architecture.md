@@ -11,6 +11,7 @@
 - `openai_key_checker/openai_client.py` выполняет HTTP GET на настроенный API URL с заголовком `Authorization: Bearer ...`.
 - `openai_key_checker/scanner.py` запускает многопоточную очередь проверки и сообщает прогресс.
 - `openai_key_checker/key_generator.py` генерирует тестовые строки старого и нового формата.
+- `openai_key_checker/update_checker.py` проверяет последнюю версию через GitHub Releases API.
 - `openai_key_checker/crypto.py` содержит создание Fernet-ключа из мастер-пароля, SHA-256 хэш ключа и маскирование ключа.
 - `openai_key_checker/models.py` содержит dataclass-модели `KeyRecord` и `CheckResult`.
 

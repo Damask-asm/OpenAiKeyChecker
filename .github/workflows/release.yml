@@ -1,0 +1,68 @@
+name: Build Windows Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        shell: pwsh
+        run: |
+          python -m pip install -U pip
+          python -m pip install -r requirements.txt
+          python -m pip install pyinstaller
+
+      - name: Set application version from tag
+        shell: pwsh
+        run: |
+          $version = "${{ github.ref_name }}".TrimStart("v")
+          "APP_VERSION = `"$version`"" | Set-Content -Encoding UTF8 openai_key_checker/version.py
+
+      - name: Run tests
+        shell: pwsh
+        run: |
+          python -m unittest discover -s tests
+          python -m compileall main.py openai_key_checker tests
+
+      - name: Build one-file Windows exe
+        shell: pwsh
+        run: |
+          pyinstaller --noconfirm --clean --onefile --windowed --name OpenAiKeyChecker --icon assets/app.ico --add-data "assets/app.ico;assets" main.py
+
+      - name: Pack artifact
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $zip = "OpenAiKeyChecker-windows-x64-$tag.zip"
+          Compress-Archive -Path dist/OpenAiKeyChecker.exe -DestinationPath $zip -Force
+          "RELEASE_ZIP=$zip" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Upload release asset
+        uses: ncipollo/release-action@v1
+        with:
+          tag: ${{ github.ref_name }}
+          name: ${{ github.ref_name }}
+          artifacts: ${{ env.RELEASE_ZIP }}
+          allowUpdates: true
+          removeArtifacts: true
+          makeLatest: true
+          body: |
+            Автоматическая Windows-сборка учебного валидатора API-ключей.
+
+            Программа предназначена только для образовательных целей. Автор не несет ответственности за использование программы.

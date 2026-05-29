@@ -8,6 +8,7 @@
 - [Архитектура проекта](architecture.md)
 - [Настройки и база данных](settings-and-storage.md)
 - [Тестирование](testing.md)
+- [Релизы и обновления](release.md)
 
 ## Дисклеймер
 

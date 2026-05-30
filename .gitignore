@@ -10,3 +10,4 @@ openai_keys.sqlite3
 build/
 dist/
 *.spec
+site_article/

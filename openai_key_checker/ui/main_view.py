@@ -144,6 +144,13 @@ class MainView:
             command=self.callbacks["scan_all"],
         )
         self.scan_all_button.grid(row=5, column=0, sticky="ew", pady=(8, 0))
+        self.scan_unchecked_button = ttk.Button(
+            parent,
+            text="Проверить непроверенные",
+            style="Action.TButton",
+            command=self.callbacks["scan_unchecked"],
+        )
+        self.scan_unchecked_button.grid(row=6, column=0, sticky="ew", pady=(8, 0))
 
     def _build_table_panel(self, parent: ttk.Frame) -> None:
         top = ttk.Frame(parent, style="Panel.TFrame")
@@ -352,6 +359,7 @@ class MainView:
                 style="Danger.TButton",
                 state=tk.NORMAL,
             )
+            self.scan_unchecked_button.configure(state=tk.DISABLED)
         else:
             self.scan_all_button.configure(
                 text="Проверить локальную базу",
@@ -359,15 +367,20 @@ class MainView:
                 style="Action.TButton",
                 state=tk.NORMAL,
             )
+            self.scan_unchecked_button.configure(state=tk.NORMAL)
 
     def disable_scan_button(self) -> None:
         self.scan_all_button.configure(state=tk.DISABLED)
+        self.scan_unchecked_button.configure(state=tk.DISABLED)
 
     def update_stats(self, records: list[KeyRecord]) -> None:
         total = len(records)
         valid = sum(1 for record in records if record.status == "valid")
         invalid = sum(1 for record in records if record.status in {"invalid", "network_error"})
         unknown = total - valid - invalid
+        self.update_stats_counts(total, valid, invalid, unknown)
+
+    def update_stats_counts(self, total: int, valid: int, invalid: int, unknown: int) -> None:
         self.total_var.set(str(total))
         self.valid_var.set(str(valid))
         self.invalid_var.set(str(invalid))

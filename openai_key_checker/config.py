@@ -14,6 +14,7 @@ ASSETS_DIR = RESOURCE_ROOT / "assets"
 APP_ICON_PATH = ASSETS_DIR / "app.ico"
 
 DEFAULT_API_URL = "http://localhost:8000/v1/models"
+DEFAULT_REQUEST_TIMEOUT = 15
 
 DISCLAIMER_TEXT = (
     "Программа предназначена только для образовательных целей. "

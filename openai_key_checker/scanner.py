@@ -1,13 +1,12 @@
 import queue
 import threading
-import time
 from collections.abc import Callable
 
 from .openai_client import OpenAIKeyClient
 from .storage import KeyStorage
 
 
-ProgressCallback = Callable[[int, int], None]
+ProgressCallback = Callable[[int, int, str | None, str], None]
 DoneCallback = Callable[[bool], None]
 
 
@@ -46,8 +45,28 @@ class KeyScanner:
         with self._active_lock:
             self._active = worker_count
 
-        for _ in range(worker_count):
-            threading.Thread(target=self._worker, daemon=True).start()
+        self._start_workers(worker_count)
+        return True
+
+    def add_keys(self, keys: list[str], workers: int) -> bool:
+        if not keys:
+            return False
+        with self._active_lock:
+            if self._active <= 0 or self._stop_event.is_set():
+                return False
+            self._total += len(keys)
+            for key in keys:
+                self._queue.put(key)
+            active = self._active
+
+        worker_target = max(1, min(workers, self._total))
+        extra_workers = max(1, worker_target - active)
+        if extra_workers:
+            with self._active_lock:
+                if self._active <= 0 or self._stop_event.is_set():
+                    return True
+                self._active += extra_workers
+            self._start_workers(extra_workers)
         return True
 
     def stop(self) -> None:
@@ -60,18 +79,17 @@ class KeyScanner:
     def _worker(self) -> None:
         while not self._stop_event.is_set():
             try:
-                key = self._queue.get_nowait()
+                key = self._queue.get(timeout=0.5)
             except queue.Empty:
                 break
 
             result = self.client.check_key(key)
-            self.storage.save_result(key, result)
+            previous_status, new_status = self.storage.save_result(key, result)
             with self._active_lock:
                 self._completed += 1
                 completed = self._completed
-            self.on_progress(completed, self._total)
+            self.on_progress(completed, self._total, previous_status, new_status)
             self._queue.task_done()
-            time.sleep(0.35)
 
         is_done = False
         with self._active_lock:
@@ -79,6 +97,10 @@ class KeyScanner:
             is_done = self._active == 0
         if is_done:
             self.on_done(self._stop_event.is_set())
+
+    def _start_workers(self, count: int) -> None:
+        for _ in range(count):
+            threading.Thread(target=self._worker, daemon=True).start()
 
     def _drain_queue(self) -> None:
         while True:

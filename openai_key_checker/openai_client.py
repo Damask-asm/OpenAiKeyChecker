@@ -1,11 +1,11 @@
 import requests
 
-from .config import DEFAULT_API_URL
+from .config import DEFAULT_API_URL, DEFAULT_REQUEST_TIMEOUT
 from .models import CheckResult
 
 
 class OpenAIKeyClient:
-    def __init__(self, api_url: str = DEFAULT_API_URL, timeout: int = 15):
+    def __init__(self, api_url: str = DEFAULT_API_URL, timeout: int = DEFAULT_REQUEST_TIMEOUT):
         self.api_url = api_url
         self.timeout = timeout
 

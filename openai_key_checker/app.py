@@ -5,7 +5,15 @@ from tkinter import messagebox, simpledialog
 
 import pyperclip
 
-from .config import APP_ICON_PATH, APP_MIN_SIZE, APP_TITLE, DB_PATH, DEFAULT_API_URL, DISCLAIMER_TEXT
+from .config import (
+    APP_ICON_PATH,
+    APP_MIN_SIZE,
+    APP_TITLE,
+    DB_PATH,
+    DEFAULT_API_URL,
+    DEFAULT_REQUEST_TIMEOUT,
+    DISCLAIMER_TEXT,
+)
 from .crypto import make_fernet
 from .models import KeyRecord
 from .openai_client import OpenAIKeyClient
@@ -46,6 +54,12 @@ class KeyCheckerApp:
         self.settings_window: SettingsDialog | None = None
         self.api_url = self.storage.get_setting("api_url", DEFAULT_API_URL)
         self.workers_count = self._load_workers_count()
+        self.request_timeout = self._load_request_timeout()
+        self._progress_lock = threading.Lock()
+        self._progress_after_id: str | None = None
+        self._pending_progress: tuple[int, int] | None = None
+        self._pending_status_changes: list[tuple[str | None, str]] = []
+        self._live_counts: list[int] | None = None
 
         self.view = MainView(self.root, self.colors, self._view_callbacks())
         self.refresh()
@@ -61,6 +75,7 @@ class KeyCheckerApp:
             "check_updates": self.check_updates_manually,
             "show_about": self.show_about,
             "scan_all": self.scan_all,
+            "scan_unchecked": self.scan_unchecked,
             "stop_scan": self.stop_scan,
             "delete_selected": self.delete_selected,
             "delete_invalid": self.delete_invalid_keys,
@@ -107,9 +122,16 @@ class KeyCheckerApp:
     def _load_workers_count(self) -> int:
         raw_value = self.storage.get_setting("workers_count", "4")
         try:
-            return max(1, min(16, int(raw_value)))
+            return max(1, int(raw_value))
         except ValueError:
             return 4
+
+    def _load_request_timeout(self) -> int:
+        raw_value = self.storage.get_setting("request_timeout", str(DEFAULT_REQUEST_TIMEOUT))
+        try:
+            return max(1, int(raw_value))
+        except ValueError:
+            return DEFAULT_REQUEST_TIMEOUT
 
     def parse_text_keys(self) -> list[str]:
         keys = []
@@ -151,16 +173,19 @@ class KeyCheckerApp:
             parent=self.root,
             api_url=self.api_url,
             workers=self.workers_count,
+            timeout=self.request_timeout,
             on_save=self.save_settings,
         )
 
-    def save_settings(self, api_url: str, workers_count: int) -> None:
+    def save_settings(self, api_url: str, workers_count: int, request_timeout: int) -> None:
         self.api_url = api_url
         self.workers_count = workers_count
+        self.request_timeout = request_timeout
         self.storage.save_settings(
             {
                 "api_url": self.api_url,
                 "workers_count": str(self.workers_count),
+                "request_timeout": str(self.request_timeout),
             }
         )
         self.view.set_status("Настройки проверки сохранены")
@@ -224,9 +249,25 @@ class KeyCheckerApp:
         if not keys:
             messagebox.showwarning("Нет ключей", "Нет ключей для добавления.")
             return False
-        self.storage.add_keys(keys)
+        added_keys = self.storage.add_new_keys(keys)
+        if not added_keys:
+            messagebox.showinfo("Нет новых ключей", "Все сгенерированные ключи уже есть в базе.")
+            return False
+
+        if self.scanner.is_running():
+            if self.add_keys_to_running_scan(added_keys):
+                self.view.set_status(
+                    f"Добавлено в БД и текущую очередь проверки: {len(added_keys)}"
+                )
+                return True
+            messagebox.showinfo(
+                "Проверка останавливается",
+                "Сейчас проверка останавливается. Запустите проверку новых ключей повторно.",
+            )
+            return False
+
         self.refresh()
-        return self.start_scan(keys)
+        return self.start_scan(added_keys)
 
     def scan_all(self) -> None:
         keys = [key for _, key in self.storage.all_keys()]
@@ -235,21 +276,51 @@ class KeyCheckerApp:
             return
         self.start_scan(keys)
 
+    def scan_unchecked(self) -> None:
+        keys = [key for _, key in self.storage.unchecked_keys()]
+        if not keys:
+            messagebox.showinfo(
+                "Нет непроверенных записей",
+                "В локальной базе нет записей со статусом unknown.",
+            )
+            return
+        self.start_scan(keys)
+
     def start_scan(self, keys: list[str]) -> bool:
         api_url = self.api_url
         if not api_url:
             messagebox.showwarning("Не указан сервер", "Укажите URL сервера проверки.")
             return False
-        self.scanner.client.api_url = api_url
+        self._configure_scanner_client()
         workers = self.workers_count
         if not self.scanner.start(keys, workers):
             messagebox.showinfo("Проверка уже идет", "Дождитесь завершения текущей проверки.")
             return False
 
         self.view.set_scanning_state(True)
+        total, valid, invalid, unknown = self.storage.status_counts()
+        self._live_counts = [total, valid, invalid, unknown]
+        self.view.update_stats_counts(total, valid, invalid, unknown)
         self.view.set_progress(0, len(keys))
         self.view.set_status(f"Проверка запущена: {len(keys)} записей, сервер: {api_url}")
         return True
+
+    def add_keys_to_running_scan(self, keys: list[str]) -> bool:
+        self._configure_scanner_client()
+        if self._live_counts is None:
+            self._live_counts = list(self.storage.status_counts())
+        else:
+            self._live_counts[0] += len(keys)
+            self._live_counts[3] += len(keys)
+        self.view.update_stats_counts(*self._live_counts)
+        added = self.scanner.add_keys(keys, self.workers_count)
+        if not added:
+            return False
+        return True
+
+    def _configure_scanner_client(self) -> None:
+        self.scanner.client.api_url = self.api_url
+        self.scanner.client.timeout = self.request_timeout
 
     def stop_scan(self) -> None:
         if not self.scanner.is_running():
@@ -375,19 +446,74 @@ class KeyCheckerApp:
         self.refresh()
         self.view.set_status(f"База очищена, удалено записей: {deleted}")
 
-    def _thread_progress(self, completed: int, total: int) -> None:
-        self.root.after(0, self._on_progress, completed, total)
+    def _thread_progress(
+        self,
+        completed: int,
+        total: int,
+        previous_status: str | None,
+        new_status: str,
+    ) -> None:
+        with self._progress_lock:
+            self._pending_progress = (completed, total)
+            self._pending_status_changes.append((previous_status, new_status))
+            if self._progress_after_id is not None:
+                return
+            self._progress_after_id = self.root.after(100, self._flush_progress)
 
-    def _on_progress(self, completed: int, total: int) -> None:
-        self.refresh()
+    def _flush_progress(self) -> None:
+        with self._progress_lock:
+            progress = self._pending_progress
+            status_changes = self._pending_status_changes
+            self._pending_progress = None
+            self._pending_status_changes = []
+            self._progress_after_id = None
+        if progress is None:
+            return
+
+        completed, total = progress
+        self._apply_status_changes(status_changes)
         remaining = max(0, total - completed)
         self.view.set_progress(completed, total)
         self.view.set_status(f"Проверено {completed}/{total}, осталось: {remaining}")
+
+    def _apply_status_changes(self, changes: list[tuple[str | None, str]]) -> None:
+        if not changes:
+            return
+        if self._live_counts is None:
+            self._live_counts = list(self.storage.status_counts())
+
+        for previous_status, new_status in changes:
+            previous_bucket = self._status_bucket(previous_status)
+            new_bucket = self._status_bucket(new_status)
+            if previous_bucket == new_bucket:
+                continue
+            if previous_bucket is None:
+                self._live_counts[0] += 1
+            else:
+                self._live_counts[previous_bucket] = max(0, self._live_counts[previous_bucket] - 1)
+            if new_bucket is not None:
+                self._live_counts[new_bucket] += 1
+
+        self.view.update_stats_counts(*self._live_counts)
+
+    def _status_bucket(self, status: str | None) -> int | None:
+        if status == "valid":
+            return 1
+        if status in {"invalid", "network_error"}:
+            return 2
+        if status is None:
+            return None
+        return 3
 
     def _thread_done(self, stopped: bool) -> None:
         self.root.after(0, self._on_done, stopped)
 
     def _on_done(self, stopped: bool) -> None:
+        with self._progress_lock:
+            self._pending_progress = None
+            self._pending_status_changes = []
+            self._progress_after_id = None
+        self._live_counts = None
         self.refresh()
         self.view.set_scanning_state(False)
         if not stopped:

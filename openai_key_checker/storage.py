@@ -91,7 +91,10 @@ class KeyStorage:
             self.db.commit()
 
     def add_keys(self, keys: Iterable[str]) -> int:
-        added = 0
+        return len(self.add_new_keys(keys))
+
+    def add_new_keys(self, keys: Iterable[str]) -> list[str]:
+        added_keys = []
         with self.lock:
             for key in keys:
                 clean_key = key.strip()
@@ -109,11 +112,11 @@ class KeyStorage:
                             mask_key(clean_key),
                         ),
                     )
-                    added += 1
+                    added_keys.append(clean_key)
                 except sqlite3.IntegrityError:
                     continue
             self.db.commit()
-        return added
+        return added_keys
 
     def all_records(self) -> list[KeyRecord]:
         with self.lock:
@@ -128,9 +131,43 @@ class KeyStorage:
             ).fetchall()
         return [KeyRecord(*row) for row in rows]
 
+    def status_counts(self) -> tuple[int, int, int, int]:
+        with self.lock:
+            total = self.db.execute("SELECT COUNT(*) FROM keys").fetchone()[0]
+            valid = self.db.execute(
+                "SELECT COUNT(*) FROM keys WHERE status = ?",
+                ("valid",),
+            ).fetchone()[0]
+            invalid = self.db.execute(
+                "SELECT COUNT(*) FROM keys WHERE status IN (?, ?)",
+                ("invalid", "network_error"),
+            ).fetchone()[0]
+        unknown = total - valid - invalid
+        return total, valid, invalid, unknown
+
     def all_keys(self) -> list[tuple[int, str]]:
         with self.lock:
             rows = self.db.execute("SELECT id, key_enc FROM keys ORDER BY id").fetchall()
+
+        keys = []
+        for row_id, encrypted in rows:
+            try:
+                keys.append((row_id, self.decrypt(encrypted)))
+            except Exception:
+                continue
+        return keys
+
+    def unchecked_keys(self) -> list[tuple[int, str]]:
+        with self.lock:
+            rows = self.db.execute(
+                """
+                SELECT id, key_enc
+                FROM keys
+                WHERE status IS NULL OR status = ?
+                ORDER BY id
+                """,
+                ("unknown",),
+            ).fetchall()
 
         keys = []
         for row_id, encrypted in rows:
@@ -170,13 +207,13 @@ class KeyStorage:
             self.db.commit()
         return cursor.rowcount
 
-    def save_result(self, key: str, result: CheckResult) -> None:
+    def save_result(self, key: str, result: CheckResult) -> tuple[str | None, str]:
         clean_key = key.strip()
         now = time.strftime("%Y-%m-%d %H:%M:%S")
 
         with self.lock:
             row = self.db.execute(
-                "SELECT id FROM keys WHERE key_hash = ?",
+                "SELECT id, status FROM keys WHERE key_hash = ?",
                 (key_hash(clean_key),),
             ).fetchone()
 
@@ -201,6 +238,7 @@ class KeyStorage:
                         row[0],
                     ),
                 )
+                previous_status = row[1]
             else:
                 self.db.execute(
                     """
@@ -225,7 +263,9 @@ class KeyStorage:
                         now,
                     ),
                 )
+                previous_status = None
             self.db.commit()
+        return previous_status, result.status
 
     def can_decrypt_existing_keys(self) -> bool:
         with self.lock:
